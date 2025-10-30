@@ -58,13 +58,14 @@ fn collatz(mut n: VecDeque<u128>) -> (u64, u64) {
     let mut even_iterations = 0;
     let mut odd_iterations = 0;
 
-    const W: usize = 2;
+    const W: usize = 8;
+    const B: usize = 80;
+    const P: u64 = 128;
 
     while n.len() > 0 {
-        let mut carry0 = 0;
-        let mut carry1 = 0;
-        let mut multiply0: u128 = 1;
-        let mut multiply1: u128 = 0;
+        let mut carry = [0; W];
+        let mut multiply = [0; W];
+        multiply[0] = 1;
         let mut multiplications = 0;
 
         let mut temp;
@@ -76,12 +77,15 @@ fn collatz(mut n: VecDeque<u128>) -> (u64, u64) {
             // --------
             // c1 c0 d0
 
-            (temp, carry0) = digit.carrying_mul_add(multiply0, 0, carry0);
-            (carry0, carry1) = digit.carrying_mul_add(multiply1, carry0, carry1);
+            (temp, carry[0]) = digit.carrying_mul_add(multiply[0], 0, carry[0]);
+            for i in 1..W {
+                (carry[i - 1], carry[i]) =
+                    digit.carrying_mul_add(multiply[i], carry[i - 1], carry[i]);
+            }
             digit = temp;
 
             while digit > 0 {
-                if n.len() == 0 && digit.count_ones() == 1 && carry0 == 0 && carry1 == 0 {
+                if n.len() == 0 && digit.count_ones() == 1 && carry.iter().all(|x| *x == 0) {
                     even_iterations += digit.trailing_zeros() as u64;
 
                     break 'a;
@@ -94,19 +98,23 @@ fn collatz(mut n: VecDeque<u128>) -> (u64, u64) {
                 //    c1 c0 d0
 
                 (digit, temp) = digit.carrying_mul_add(3, 0, 1 << digit.trailing_zeros());
-                (carry0, temp) = carry0.carrying_mul_add(3, temp, 0);
-                (carry1, _) = carry1.carrying_mul_add(3, temp, 0);
+                for i in 0..=multiplications / B {
+                    (carry[i], temp) = carry[i].carrying_mul_add(3, temp, 0);
+                }
 
                 //    m1 m0
                 //  *     3
                 //  -------
                 //    m1 m0
 
-                (multiply0, temp) = multiply0.carrying_mul(3, 0);
-                (multiply1, _) = multiply1.carrying_mul(3, temp);
+                temp = 0;
+                for i in 0..=multiplications / B {
+                    (multiply[i], temp) = multiply[i].carrying_mul(3, temp);
+                }
+
                 multiplications += 1;
 
-                if multiplications == 80 * W {
+                if multiplications == B * W {
                     for upper_digit in n.iter_mut() {
                         //       d0
                         //  * m1 m0
@@ -114,36 +122,46 @@ fn collatz(mut n: VecDeque<u128>) -> (u64, u64) {
                         // --------
                         // c1 c0 d0
 
-                        (temp, carry0) = upper_digit.carrying_mul_add(multiply0, 0, carry0);
-                        (carry0, carry1) = upper_digit.carrying_mul_add(multiply1, carry0, carry1);
+                        (temp, carry[0]) = upper_digit.carrying_mul_add(multiply[0], 0, carry[0]);
+                        for i in 1..W {
+                            (carry[i - 1], carry[i]) =
+                                upper_digit.carrying_mul_add(multiply[i], carry[i - 1], carry[i]);
+                        }
                         *upper_digit = temp;
                     }
 
-                    if carry1 > 0 {
-                        n.push_back(carry0);
-                        n.push_back(carry1);
-                    } else if carry0 > 0 {
-                        n.push_back(carry0);
+                    for i in (0..W).rev() {
+                        if carry[i] > 0 {
+                            for j in 0..=i {
+                                n.push_back(carry[j]);
+                            }
+
+                            break;
+                        }
                     }
 
-                    carry0 = 0;
-                    carry1 = 0;
-                    multiply0 = 1;
-                    multiply1 = 0;
+                    for i in 0..W {
+                        carry[i] = 0;
+                        multiply[i] = (i == 0) as u128;
+                    }
+
                     multiplications = 0;
                 }
 
                 odd_iterations += 1;
             }
 
-            even_iterations += 128;
+            even_iterations += P;
         }
 
-        if carry1 > 0 {
-            n.push_back(carry0);
-            n.push_back(carry1);
-        } else if carry0 > 0 {
-            n.push_back(carry0);
+        for i in (0..W).rev() {
+            if carry[i] > 0 {
+                for j in 0..=i {
+                    n.push_back(carry[j]);
+                }
+
+                break;
+            }
         }
     }
 
