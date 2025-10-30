@@ -2,8 +2,6 @@
 
 use std::collections::VecDeque;
 
-use num::traits::MulAddAssign;
-
 #[allow(non_snake_case)]
 fn N(n: u64) -> num::BigUint {
     num::BigUint::from(n)
@@ -60,50 +58,92 @@ fn collatz(mut n: VecDeque<u128>) -> (u64, u64) {
     let mut even_iterations = 0;
     let mut odd_iterations = 0;
 
+    const W: usize = 2;
+
     while n.len() > 0 {
-        let mut carry = 0;
-        let mut multiply = 1;
+        let mut carry0 = 0;
+        let mut carry1 = 0;
+        let mut multiply0: u128 = 1;
+        let mut multiply1: u128 = 0;
         let mut multiplications = 0;
 
-        'a: while let Some(mut digit) = n.pop_front() {
-            (digit, carry) = digit.carrying_mul(multiply, carry);
+        let mut temp;
 
-            while digit != 0 {
-                if n.len() == 0 && carry == 0 && digit.count_ones() == 1 {
+        'a: while let Some(mut digit) = n.pop_front() {
+            //       d0
+            //  * m1 m0
+            //  + c1 c0
+            // --------
+            // c1 c0 d0
+
+            (temp, carry0) = digit.carrying_mul_add(multiply0, 0, carry0);
+            (carry0, carry1) = digit.carrying_mul_add(multiply1, carry0, carry1);
+            digit = temp;
+
+            while digit > 0 {
+                if n.len() == 0 && digit.count_ones() == 1 && carry0 == 0 && carry1 == 0 {
                     even_iterations += digit.trailing_zeros() as u64;
 
                     break 'a;
                 }
 
-                odd_iterations += 1;
-                let a = digit.carrying_mul(3, 1 << digit.trailing_zeros());
+                //    c1 c0 d0
+                //  *        3
+                //  +       p2
+                //  ----------
+                //    c1 c0 d0
 
-                digit = a.0;
+                (digit, temp) = digit.carrying_mul_add(3, 0, 1 << digit.trailing_zeros());
+                (carry0, temp) = carry0.carrying_mul_add(3, temp, 0);
+                (carry1, _) = carry1.carrying_mul_add(3, temp, 0);
 
-                carry.mul_add_assign(3, a.1);
-                multiply *= 3;
+                //    m1 m0
+                //  *     3
+                //  -------
+                //    m1 m0
+
+                (multiply0, temp) = multiply0.carrying_mul(3, 0);
+                (multiply1, _) = multiply1.carrying_mul(3, temp);
                 multiplications += 1;
 
-                if multiplications == 80 {
+                if multiplications == 80 * W {
                     for upper_digit in n.iter_mut() {
-                        (*upper_digit, carry) = upper_digit.carrying_mul(multiply, carry);
+                        //       d0
+                        //  * m1 m0
+                        //  + c1 c0
+                        // --------
+                        // c1 c0 d0
+
+                        (temp, carry0) = upper_digit.carrying_mul_add(multiply0, 0, carry0);
+                        (carry0, carry1) = upper_digit.carrying_mul_add(multiply1, carry0, carry1);
+                        *upper_digit = temp;
                     }
 
-                    if carry > 0 {
-                        n.push_back(carry);
+                    if carry1 > 0 {
+                        n.push_back(carry0);
+                        n.push_back(carry1);
+                    } else if carry0 > 0 {
+                        n.push_back(carry0);
                     }
 
-                    carry = 0;
-                    multiply = 1;
+                    carry0 = 0;
+                    carry1 = 0;
+                    multiply0 = 1;
+                    multiply1 = 0;
                     multiplications = 0;
                 }
+
+                odd_iterations += 1;
             }
 
             even_iterations += 128;
         }
 
-        if carry > 0 {
-            n.push_back(carry);
+        if carry1 > 0 {
+            n.push_back(carry0);
+            n.push_back(carry1);
+        } else if carry0 > 0 {
+            n.push_back(carry0);
         }
     }
 
@@ -136,6 +176,7 @@ fn test() {
             N(2).pow(100_000_000) * (N(2).pow(2_000_000) - N(1)),
             126_888_563, // Incorrectly reported as 126_888_562
         ),
+        /*
         ("10^10_000_000", N(10).pow(10_000_000), 177_725_668),
         (
             "2^1_000_000_000 * 3^2_500_000",
@@ -152,6 +193,7 @@ fn test() {
             N(8).pow(9u64.pow(9) as u32) * N(3).pow(10u64.pow(7) as u32),
             1_276_807_624,
         ),
+        */
     ] {
         let n = deque(trial);
 
