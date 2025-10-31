@@ -2,11 +2,11 @@
 
 use std::collections::VecDeque;
 
-use num::traits::MulAddAssign;
+use num::BigUint;
 
 #[allow(non_snake_case)]
-fn N(n: u64) -> num::BigUint {
-    num::BigUint::from(n)
+fn N(n: u64) -> BigUint {
+    BigUint::from(n)
 }
 
 fn main() {
@@ -21,8 +21,6 @@ fn main() {
     let n = N(5).pow(500_000_000);
 
     println!("Solving: {label}");
-
-    let n = deque(n);
 
     let start = std::time::Instant::now();
 
@@ -48,7 +46,7 @@ fn main() {
     );
 }
 
-fn deque(n: num::BigUint) -> VecDeque<u128> {
+fn deque(n: BigUint) -> VecDeque<u128> {
     n.iter_u64_digits()
         .collect::<Vec<_>>()
         .chunks(2)
@@ -56,62 +54,153 @@ fn deque(n: num::BigUint) -> VecDeque<u128> {
         .collect()
 }
 
-fn collatz(mut n: VecDeque<u128>) -> (u64, u64) {
+fn collatz(n: BigUint) -> (u64, u64) {
+    let (mut even, mut odd, _, mut carry, mut leftover) = collatz_rec(deque(n));
+
+    while carry > BigUint::ZERO {
+        let mut carry_digits = deque(carry);
+
+        carry_digits.push_front(leftover);
+
+        let (new_even, new_odd, _, new_carry, new_leftover) = collatz_rec(carry_digits);
+
+        even += new_even;
+        odd += new_odd;
+
+        carry = new_carry;
+        leftover = new_leftover;
+    }
+
+    (even + leftover.trailing_zeros() as u64, odd)
+}
+
+fn collatz_rec(mut digits: VecDeque<u128>) -> (u64, u64, BigUint, BigUint, u128) {
+    if digits.len() <= 4 {
+        return collatz_chunk::<false>(digits);
+    }
+
+    let split_at = digits.len() / 2;
+
+    let big_len = digits.len() - split_at;
+
+    let big_digits: Vec<u128> = digits.split_off(split_at).into_iter().collect();
+
+    let (even, odd, multiply, carry, leftover) = collatz_rec(digits);
+
+    let big = BigUint::from_slice(unsafe { big_digits.align_to().1 }) * &multiply + carry;
+
+    let mut big_digits = deque(big);
+
+    let carry_digits: Vec<u128> = big_digits
+        .split_off(big_len.min(big_digits.len()))
+        .into_iter()
+        .collect();
+
+    while big_digits.len() < big_len {
+        big_digits.push_back(0);
+    }
+
+    big_digits.push_front(leftover);
+
+    let (big_even, big_odd, big_multiply, carry, leftover) = collatz_rec(big_digits);
+
+    (
+        even + big_even,
+        odd + big_odd,
+        multiply * &big_multiply,
+        BigUint::from_slice(unsafe { carry_digits.align_to().1 }) * big_multiply + carry,
+        leftover,
+    )
+}
+
+fn collatz_chunk<const FINAL: bool>(mut n: VecDeque<u128>) -> (u64, u64, BigUint, BigUint, u128) {
     let mut even_iterations = 0;
     let mut odd_iterations = 0;
 
-    while n.len() > 0 {
-        let mut carry = 0;
-        let mut multiply = 1;
-        let mut multiplications = 0;
+    let mut multiply_out = N(1);
+    let mut carry_out = N(0);
 
-        'a: while let Some(mut digit) = n.pop_front() {
-            (digit, carry) = digit.carrying_mul(multiply, carry);
+    let mut last_word = 0;
 
-            while digit != 0 {
-                if n.len() == 0 && carry == 0 && digit.count_ones() == 1 {
-                    even_iterations += digit.trailing_zeros() as u64;
+    let mut carry = 0;
+    let mut multiply = 1;
+    let mut multiplications = 0;
 
-                    break 'a;
+    'a: while let Some(mut digit) = n.pop_front() {
+        (digit, carry) = digit.carrying_mul(multiply, carry);
+
+        while digit != 0 {
+            if n.len() == 0 && digit.count_ones() <= 1 && (!FINAL || carry == 0) {
+                if !FINAL {
+                    carry_out = carry_out * multiply + carry;
+                    multiply_out *= multiply;
                 }
 
-                odd_iterations += 1;
-                let a = digit.carrying_mul(3, 1 << digit.trailing_zeros());
+                last_word = digit;
 
-                digit = a.0;
-
-                carry.mul_add_assign(3, a.1);
-                multiply *= 3;
-                multiplications += 1;
-
-                if multiplications == 80 {
-                    for upper_digit in n.iter_mut() {
-                        (*upper_digit, carry) = upper_digit.carrying_mul(multiply, carry);
-                    }
-
-                    if carry > 0 {
-                        n.push_back(carry);
-                    }
-
-                    carry = 0;
-                    multiply = 1;
-                    multiplications = 0;
-                }
+                break 'a;
             }
 
-            even_iterations += 128;
+            odd_iterations += 1;
+            let a = digit.carrying_mul(3, 1 << digit.trailing_zeros());
+
+            digit = a.0;
+
+            carry = carry * 3 + a.1;
+            multiply *= 3;
+            multiplications += 1;
+
+            if multiplications == 80 {
+                for upper_digit in n.iter_mut() {
+                    (*upper_digit, carry) = upper_digit.carrying_mul(multiply, carry);
+                }
+
+                if !FINAL {
+                    carry_out = carry_out * multiply + carry;
+                    multiply_out *= multiply;
+                } else if carry > 0 {
+                    n.push_back(carry);
+                }
+
+                carry = 0;
+                multiply = 1;
+                multiplications = 0;
+            }
         }
 
-        if carry > 0 {
-            n.push_back(carry);
+        even_iterations += 128;
+
+        if n.len() == 0 && carry > 0 {
+            if !FINAL {
+                carry_out = carry_out * multiply + carry;
+                multiply_out *= multiply;
+            } else {
+                n.push_back(carry);
+
+                carry = 0;
+                multiply = 1;
+                multiplications = 0;
+            }
         }
     }
 
-    (even_iterations, odd_iterations)
+    if last_word == 0 {
+        even_iterations -= 128;
+    }
+
+    (
+        even_iterations,
+        odd_iterations,
+        multiply_out,
+        carry_out,
+        last_word,
+    )
 }
 
 fn test() {
-    for (label, trial, solution) in [
+    for (label, n, solution) in [
+        ("16", N(16), 5),
+        ("3", N(3), 8),
         ("69^420", N(69).pow(420), 19_214),
         ("6969^420", N(6969).pow(420), 39_596),
         ("10^4000 - 1", N(10).pow(4_000) - N(1), 120_353),
@@ -153,8 +242,6 @@ fn test() {
             1_276_807_624,
         ),
     ] {
-        let n = deque(trial);
-
         let start = std::time::Instant::now();
 
         let (even_iterations, odd_iterations) = collatz(n);
