@@ -1,0 +1,343 @@
+pub fn multiply(a: &num::BigUint, b: &num::BigUint) -> num::BigUint {
+    (Int::borrow_from_big(a) * Int::borrow_from_big(b)).to_biguint()
+}
+
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct Int {
+    digits: Vec<u64>,
+}
+
+impl Int {
+    pub fn new(mut digits: Vec<u64>) -> Int {
+        while digits.ends_with(&[0]) {
+            digits.pop();
+        }
+
+        Int { digits }
+    }
+
+    pub fn bits(&self) -> usize {
+        self.digits.len() * 64
+    }
+
+    pub fn from_chunks(chunks: &[Int], m: usize) -> Int {
+        debug_assert!(m.is_multiple_of(64));
+
+        let k = m / 64;
+
+        let mut digits: Vec<u64> = Vec::with_capacity(chunks.len() * k);
+
+        for (i, chunk) in chunks.into_iter().enumerate() {
+            let i = i * k;
+
+            let mut carry = false;
+
+            for (j, digit) in chunk.digits.iter().enumerate() {
+                while i + j >= digits.len() {
+                    digits.push(0);
+                }
+
+                (digits[i + j], carry) = digits[i + j].carrying_add(*digit, carry);
+            }
+
+            let mut j = chunk.digits.len();
+
+            while carry {
+                if i + j >= digits.len() {
+                    digits.push(carry as u64);
+                    carry = false;
+                } else {
+                    (digits[i + j], carry) = digits[i + j].carrying_add(0, carry);
+                }
+
+                j += 1;
+            }
+        }
+
+        Int::new(digits)
+    }
+
+    pub fn chunks(&self, m: usize) -> Vec<Int> {
+        debug_assert!(m.is_multiple_of(64));
+
+        self.digits
+            .chunks(m / 64)
+            .map(|chunk| Int::new(Vec::from(chunk)))
+            .collect()
+    }
+    
+    pub fn split(mut self, n: usize) -> (Int, Int) {
+        debug_assert!(n.is_multiple_of(64));
+
+        let digits = if n / 64 < self.digits.len() {
+            self.digits.split_off(n / 64)
+        } else {
+            Vec::new()
+        };
+
+        debug_assert!(digits.len() < n);
+
+        (self, Int::new(digits))
+    }
+
+    fn borrow_from_big(n: &num::BigUint) -> &Int {
+        unsafe { std::mem::transmute(n) }
+    }
+
+    fn as_biguint(&self) -> &num::BigUint {
+        unsafe { std::mem::transmute(self) }
+    }
+
+    fn to_biguint(mut self) -> num::BigUint {
+        while self.digits.ends_with(&[0]) {
+            self.digits.pop();
+        }
+
+        unsafe { std::mem::transmute(self) }
+    }
+}
+
+impl From<num::BigUint> for Int {
+    fn from(value: num::BigUint) -> Self {
+        unsafe { std::mem::transmute(value) }
+    }
+}
+
+impl From<u64> for Int {
+    fn from(value: u64) -> Self {
+        Int::new(vec![value])
+    }
+}
+
+impl core::ops::Mul<&Int> for &Int {
+    type Output = Int;
+
+    fn mul(self, rhs: &Int) -> Self::Output {
+        if self.digits.len().min(rhs.digits.len()) < 16 * 1024 {
+            Int::from(self.as_biguint() * rhs.as_biguint())
+        } else {
+            let ans = mul(&self, rhs);
+
+            // assert!(ans.as_biguint() == &(self.as_biguint() * rhs.as_biguint()));
+
+            ans
+        }
+    }
+}
+
+/// Calculates a + (b << c) mod 2^n + 1
+fn add_shift_mod(a: &[u64], b: &[u64], c: usize, n: usize) -> Int {
+    debug_assert!(n.is_multiple_of(64));
+
+    let m = n / 64;
+    let len = a.len().max(b.len() + c / 64) + 1;
+
+    let mut digits = vec![0u64; m + 1];
+
+    let mut i = 0;
+
+    let mut shift = 0;
+    let mut carry0 = false;
+    let mut carry = false;
+    let mut final_carry = 0;
+
+    while i < len || i % m != 0 {
+        let mut y = 0;
+
+        if i >= c / 64 {
+            y = *b.get(i - c / 64).unwrap_or(&0) << (c % 64) | shift;
+
+            if !c.is_multiple_of(64) {
+                shift = *b.get(i - c / 64).unwrap_or(&0) >> (64 - (c % 64));
+            }
+        }
+
+        let x;
+
+        (x, carry0) = a.get(i).unwrap_or(&0).carrying_add(y, carry0);
+
+        if i % (2 * m) < m {
+            (digits[i % m], carry) = digits[i % m].carrying_add(x, carry);
+        } else {
+            (digits[i % m], carry) = digits[i % m].carrying_add(!x, !carry);
+            carry = !carry;
+        }
+
+        if i % (2 * m) == m - 1 {
+            if carry {
+                final_carry += 1;
+            }
+
+            carry = false;
+        } else if i % (2 * m) == 2 * m - 1 {
+            if carry {
+                final_carry -= 1;
+            }
+
+            carry = false;
+        }
+
+        i += 1;
+    }
+
+    if final_carry < 0 {
+        carry = false;
+
+        for i in 0..m {
+            (digits[i % m], carry) =
+                digits[i % m].carrying_add(if i == 0 { -final_carry as u64 } else { 0 }, carry);
+
+            if !carry {
+                break;
+            }
+        }
+
+        if carry {
+            digits[m] = 1;
+        }
+    } else if final_carry > 0 {
+        if !digits.iter().all(|d| *d == 0) || final_carry != 1 {
+            carry = true;
+
+            for i in 0..m {
+                (digits[i % m], carry) =
+                    digits[i % m].carrying_add(!if i == 0 { final_carry as u64 } else { 0 }, carry);
+
+                if carry {
+                    break;
+                }
+            }
+
+            if !carry {
+                digits[m] = 1;
+            }
+        }
+    }
+
+    Int::new(digits)
+}
+
+// Calculate a * b mod 2^n + 1
+fn mul_mod_2n_1(a: &Int, b: &Int, n: usize) -> Int {
+    add_shift_mod(&(a * b).digits, &[], 0, n)
+}
+
+fn mul(a: &Int, b: &Int) -> Int {
+    // Schönhage–Strassen algorithm
+
+    let n_bits = a.bits() + b.bits();
+
+    #[allow(non_snake_case)]
+    let mut D = n_bits.isqrt(); // FFT input size
+
+    if !D.is_power_of_two() {
+        D = D.next_power_of_two();
+    }
+
+    #[allow(non_snake_case)]
+    let M = n_bits.div_ceil(D).div_ceil(64) * 64; // How many bits each coefficient has
+
+    #[allow(non_snake_case)]
+    let mut N = 2 * (M + D.ilog2() as usize) + 1; // How many bits each coefficient has
+
+    if !N.is_power_of_two() {
+        N = N.next_power_of_two();
+    }
+
+    debug_assert!(M * D >= n_bits);
+
+    let mut a = a.chunks(M);
+    let mut b = b.chunks(M);
+
+    while a.len() < D {
+        a.push(Int::from(0));
+    }
+
+    while b.len() < D {
+        b.push(Int::from(0));
+    }
+
+    fft_mod::<false>(&mut a, N);
+    fft_mod::<false>(&mut b, N);
+
+    let mut c = a
+        .into_iter()
+        .zip(b.into_iter())
+        .map(|(a, b)| mul_mod_2n_1(&a, &b, N))
+        .collect::<Vec<_>>();
+
+    fft_mod::<true>(&mut c, N);
+
+    Int::from_chunks(&c, M)
+}
+
+// FFT mod 2^N + 1
+fn fft_mod<const INVERSE: bool>(
+    array: &mut [Int], // Length must be power of 2
+    N: usize,
+) {
+    let D = array.len();
+    debug_assert!(D.is_power_of_two());
+
+    bit_reverse_permute(array);
+
+    // Cooley-Tukey butterfly operations
+    let mut m = 2;
+    while m <= D {
+        // Root of unity for this stage
+        // omega = 2^(2N/m) for forward FFT
+        // omega^-1 = 2^(2N - 2N/m) for inverse FFT
+        let omega_shift = 2 * if INVERSE { N - N / m } else { N / m };
+
+        for d in (0..D).step_by(m) {
+            let mut w_shift = 0; // Set w = 1 = 2^0
+
+            for j in 0..m / 2 {
+                let u = std::mem::take(&mut array[d + j]);
+                let t = std::mem::take(&mut array[d + j + m / 2]);
+
+                array[d + j] = add_shift_mod(&u.digits, &t.digits, w_shift, N);
+                array[d + j + m / 2] = add_shift_mod(&u.digits, &t.digits, w_shift + N, N);
+
+                w_shift = (w_shift + omega_shift) % (2 * N);
+                // Note: wraps at 2N because 2^N ≡ -1, so 2^(2N) ≡ 1
+            }
+        }
+
+        m *= 2;
+    }
+
+    if INVERSE {
+        // Scale by 1/D
+        let inv_d = inv_mod_2n_1(D, N);
+
+        for x in array.iter_mut() {
+            *x = mul_mod_2n_1(x, &inv_d, N);
+        }
+    }
+}
+
+fn bit_reverse_permute<T>(array: &mut [T]) {
+    let d = array.len();
+
+    debug_assert!(d.is_power_of_two());
+
+    for i in 0..d {
+        let j = i.reverse_bits() >> (64 - d.ilog2());
+
+        if i < j {
+            array.swap(i, j);
+        }
+    }
+}
+
+// Compute x^-1 mod 2^n + 1
+fn inv_mod_2n_1(x: usize, n: usize) -> Int {
+    debug_assert!(x.is_power_of_two());
+
+    let m = (num::BigUint::from(1u64) << n) + num::BigUint::from(1u64);
+
+    let ans = &m - &m / x;
+
+    Int::from(ans)
+}

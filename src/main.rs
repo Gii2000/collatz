@@ -1,8 +1,10 @@
 #![feature(bigint_helper_methods)]
 
-use std::collections::VecDeque;
+mod math;
 
+use core::u64;
 use num::BigUint;
+use std::collections::VecDeque;
 
 #[allow(non_snake_case)]
 fn N(n: u64) -> BigUint {
@@ -10,21 +12,27 @@ fn N(n: u64) -> BigUint {
 }
 
 fn main() {
+    // return math::test();
+
     if true {
         test();
 
         return;
     }
 
-    let label = "5^500_000_000";
+    let label = "2^100_000_000 - 1";
 
-    let n = N(5).pow(500_000_000);
+    let factor_of_2 = 0;
+
+    let n = N(2).pow(100_000_000) - N(1);
 
     println!("Solving: {label}");
 
     let start = std::time::Instant::now();
 
-    let (even_iterations, odd_iterations) = collatz(n);
+    let (mut even_iterations, odd_iterations) = collatz(n);
+
+    even_iterations += factor_of_2;
 
     let computation_time = start.elapsed();
 
@@ -44,6 +52,48 @@ fn main() {
         "Even ratio: {:.2}%",
         even_iterations as f64 / iterations as f64 * 100.0
     );
+}
+
+fn f() {
+    let mut n: i128 = 3521;
+
+    loop {
+        for i in 0..128 {
+            if i % 2 == 0 {
+                print!(" ");
+            }
+            print!("{}", (n >> (127 - i)) & 1);
+        }
+
+        println!(
+            " {} {}",
+            n.count_ones(),
+            128 - n.leading_zeros() - n.trailing_zeros()
+        );
+
+        if n.count_ones() == 1 {
+            break;
+        }
+
+        n = (n * 3 + (1 << n.trailing_zeros())) >> 1;
+    }
+}
+
+fn g() {
+    for a in 0..4 {
+        for b in 0..4 {
+            for c in 0..4 {
+                let r = ((a << 2) + b) * 3 + c;
+
+                println!(
+                    "{a:02b} {b:02b} <- {c:02b} : {:02b} <- {:02b} {:02b}",
+                    r >> 4,
+                    r >> 2 & 0x3,
+                    r & 0x3
+                );
+            }
+        }
+    }
 }
 
 fn deque(n: BigUint) -> VecDeque<u128> {
@@ -87,7 +137,10 @@ fn collatz_rec(mut digits: VecDeque<u128>) -> (u64, u64, BigUint, BigUint, u128)
 
     let (even, odd, multiply, carry, leftover) = collatz_rec(digits);
 
-    let big = BigUint::from_slice(unsafe { big_digits.align_to().1 }) * &multiply + carry;
+    let big = math::multiply(
+        &BigUint::from_slice(unsafe { big_digits.align_to().1 }),
+        &multiply,
+    ) + carry;
 
     let mut big_digits = deque(big);
 
@@ -107,8 +160,11 @@ fn collatz_rec(mut digits: VecDeque<u128>) -> (u64, u64, BigUint, BigUint, u128)
     (
         even + big_even,
         odd + big_odd,
-        multiply * &big_multiply,
-        BigUint::from_slice(unsafe { carry_digits.align_to().1 }) * big_multiply + carry,
+        math::multiply(&multiply, &big_multiply),
+        math::multiply(
+            &BigUint::from_slice(unsafe { carry_digits.align_to().1 }),
+            &big_multiply,
+        ) + carry,
         leftover,
     )
 }
@@ -241,6 +297,11 @@ fn test() {
             N(8).pow(9u64.pow(9) as u32) * N(3).pow(10u64.pow(7) as u32),
             1_276_807_624,
         ),
+        (
+            "2^10^8-1",
+            N(2).pow(10u64.pow(8) as u32) - N(1),
+            1_345_674_069,
+        ),
     ] {
         let start = std::time::Instant::now();
 
@@ -250,12 +311,12 @@ fn test() {
 
         let path_length = even_iterations + odd_iterations + 1;
 
-        assert_eq!(path_length, solution);
-
         println!(
             "Solved: {label} has path length {path_length} ({:.2}% even steps) in {:.3} seconds",
             even_iterations as f64 / (even_iterations + odd_iterations) as f64 * 1e2,
             computation_time.as_millis() as f64 / 1e3
         );
+
+        assert_eq!(path_length, solution);
     }
 }
