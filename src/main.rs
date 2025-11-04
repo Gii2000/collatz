@@ -18,11 +18,11 @@ fn main() {
         return;
     }
 
-    let label = "2^2^32-1 - 1";
+    let label = "(2^2^32 - 1) * 4^10^12";
 
-    let factor_of_2 = 0;
+    let factors_of_2 = 2 * 10u64.pow(12);
 
-    let n = N(2).pow(2u32.pow(16)).pow(2u32.pow(16)) - N(1);
+    let n = N(2).pow(1 << 16).pow(1 << 16) - N(1);
 
     println!("Solving: {label}");
 
@@ -30,7 +30,7 @@ fn main() {
 
     let (mut even_iterations, odd_iterations) = collatz(n);
 
-    even_iterations += factor_of_2;
+    even_iterations += factors_of_2;
 
     let computation_time = start.elapsed();
 

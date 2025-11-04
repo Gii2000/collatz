@@ -132,21 +132,24 @@ fn add_shift_mod(a: &mut Vec<u64>, b: &[u64], mut c: usize, n: usize) {
     a.resize(m + 1, 0);
 
     let mut i = 0;
-    let mut k = c / 64 % (2 * m);
+    let mut k = c / 64;
 
     let mut shift = 0;
     let mut carry = false;
-    let mut final_carry = 0i64;
+    let mut final_carry = a[m] as i64;
+
+    let include_shift_out = if c.is_multiple_of(64) { 0 } else { u64::MAX };
 
     if k < m {
         for j in 0..m - k {
             let x = *b.get(j).unwrap_or(&0) << (c % 64) | shift;
 
-            if !c.is_multiple_of(64) {
-                shift = *b.get(j).unwrap_or(&0) >> (64 - (c % 64));
-            }
+            shift = (*b.get(j).unwrap_or(&0) >> ((64 - (c % 64)) % 64)) & include_shift_out;
 
-            (a[j + k], carry) = a[j + k].carrying_add(x, carry);
+            unsafe {
+                (*a.get_unchecked_mut(j + k), carry) =
+                    a.get_unchecked(j + k).carrying_add(x, carry);
+            }
         }
 
         i = m - k;
@@ -160,11 +163,12 @@ fn add_shift_mod(a: &mut Vec<u64>, b: &[u64], mut c: usize, n: usize) {
     for j in 0..2 * m - k {
         let x = *b.get(i + j).unwrap_or(&0) << (c % 64) | shift;
 
-        if !c.is_multiple_of(64) {
-            shift = *b.get(i + j).unwrap_or(&0) >> (64 - (c % 64));
-        }
+        shift = (*b.get(i + j).unwrap_or(&0) >> ((64 - (c % 64)) % 64)) & include_shift_out;
 
-        (a[j + k - m], carry) = a[j + k - m].carrying_add(!x, carry);
+        unsafe {
+            (*a.get_unchecked_mut(j + k - m), carry) =
+                a.get_unchecked(j + k - m).carrying_add(!x, carry);
+        }
     }
 
     i += 2 * m - k;
@@ -181,11 +185,11 @@ fn add_shift_mod(a: &mut Vec<u64>, b: &[u64], mut c: usize, n: usize) {
 
             let x = *b.get(i + j).unwrap_or(&0) << (c % 64) | shift;
 
-            if !c.is_multiple_of(64) {
-                shift = *b.get(i + j).unwrap_or(&0) >> (64 - (c % 64));
-            }
+            shift = (*b.get(i + j).unwrap_or(&0) >> ((64 - (c % 64)) % 64)) & include_shift_out;
 
-            (a[j], carry) = a[j].carrying_add(x, carry);
+            unsafe {
+                (*a.get_unchecked_mut(j), carry) = a.get_unchecked(j).carrying_add(x, carry);
+            }
         }
 
         final_carry += carry as i64;
@@ -205,11 +209,11 @@ fn add_shift_mod(a: &mut Vec<u64>, b: &[u64], mut c: usize, n: usize) {
 
             let x = *b.get(i + j).unwrap_or(&0) << (c % 64) | shift;
 
-            if !c.is_multiple_of(64) {
-                shift = *b.get(i + j).unwrap_or(&0) >> (64 - (c % 64));
-            }
+            shift = (*b.get(i + j).unwrap_or(&0) >> ((64 - (c % 64)) % 64)) & include_shift_out;
 
-            (a[j], carry) = a[j].carrying_add(!x, carry);
+            unsafe {
+                (*a.get_unchecked_mut(j), carry) = a.get_unchecked(j).carrying_add(!x, carry);
+            }
         }
 
         final_carry -= !carry as i64;
@@ -229,7 +233,7 @@ fn add_mod(a: &mut Vec<u64>, b: &[u64], n: usize) {
     a.resize(m + 1, 0);
 
     let mut i = 0;
-    let mut final_carry = 0i64;
+    let mut final_carry = a[m] as i64;
 
     while i < b.len() {
         let mut carry = false;
@@ -276,41 +280,39 @@ fn add_mod(a: &mut Vec<u64>, b: &[u64], n: usize) {
     adjust_mod(a, final_carry, n);
 }
 
-fn adjust_mod(a: &mut Vec<u64>, final_carry: i64, n: usize) {
+fn adjust_mod(a: &mut Vec<u64>, mut final_carry: i64, n: usize) {
     let m = n / 64;
+
+    if final_carry > 0 {
+        let mut carry = true;
+
+        for i in 0..m {
+            (a[i], carry) = a[i].carrying_add(!if i == 0 { final_carry as u64 } else { 0 }, carry);
+
+            if carry {
+                break;
+            }
+        }
+
+        a[m] = 0;
+
+        if !carry {
+            final_carry = -1;
+        }
+    }
 
     if final_carry < 0 {
         let mut carry = false;
 
         for i in 0..m {
-            (a[i % m], carry) =
-                a[i % m].carrying_add(if i == 0 { -final_carry as u64 } else { 0 }, carry);
+            (a[i], carry) = a[i].carrying_add(if i == 0 { -final_carry as u64 } else { 0 }, carry);
 
             if !carry {
                 break;
             }
         }
 
-        if carry {
-            a[m] = 1;
-        }
-    } else if final_carry > 0 {
-        if !a.iter().all(|d| *d == 0) || final_carry != 1 {
-            let mut carry = true;
-
-            for i in 0..m {
-                (a[i % m], carry) =
-                    a[i % m].carrying_add(!if i == 0 { final_carry as u64 } else { 0 }, carry);
-
-                if carry {
-                    break;
-                }
-            }
-
-            if !carry {
-                a[m] = 1;
-            }
-        }
+        a[m] = carry as u64;
     }
 }
 
@@ -328,48 +330,46 @@ fn mul(a: &Int, b: &Int) -> Int {
 
     let n_bits = a.bits() + b.bits();
 
-    #[allow(non_snake_case)]
-    let mut D = n_bits.isqrt(); // FFT input size
+    let mut d = n_bits.isqrt(); // FFT input size
 
-    if !D.is_power_of_two() {
-        D = D.next_power_of_two();
+    if !d.is_power_of_two() {
+        d = d.next_power_of_two();
     }
 
     #[allow(non_snake_case)]
-    let M = n_bits.div_ceil(D).div_ceil(64) * 64; // How many bits each coefficient has
+    let m = n_bits.div_ceil(d).div_ceil(64) * 64; // How many bits each coefficient has
 
-    #[allow(non_snake_case)]
-    let mut N = 2 * M + D.ilog2() as usize; // How many bits each coefficient has
+    let mut n = 2 * m + d.ilog2() as usize; // The modular space is 2^n + 1
 
-    if !N.is_power_of_two() {
-        N = N.next_power_of_two();
+    if !n.is_power_of_two() {
+        n = n.next_power_of_two();
     }
 
-    debug_assert!(M * D >= n_bits);
+    debug_assert!(m * d >= n_bits);
 
-    let mut a = a.chunks(M);
-    let mut b = b.chunks(M);
+    let mut a = a.chunks(m);
+    let mut b = b.chunks(m);
 
-    while a.len() < D {
+    while a.len() < d {
         a.push(Int::from(0));
     }
 
-    while b.len() < D {
+    while b.len() < d {
         b.push(Int::from(0));
     }
 
-    fft_mod::<false>(&mut a, N);
-    fft_mod::<false>(&mut b, N);
+    fft_mod::<false>(&mut a, n);
+    fft_mod::<false>(&mut b, n);
 
     let mut c = a
         .into_iter()
         .zip(b.into_iter())
-        .map(|(a, b)| mul_mod_2n_1(&a, &b, N))
+        .map(|(a, b)| mul_mod_2n_1(&a, &b, n))
         .collect::<Vec<_>>();
 
-    fft_mod::<true>(&mut c, N);
+    fft_mod::<true>(&mut c, n);
 
-    Int::from_chunks(&c, M)
+    Int::from_chunks(&c, m)
 }
 
 // FFT mod 2^n + 1
@@ -386,8 +386,8 @@ fn fft_mod<const INVERSE: bool>(
     let mut m = 1;
     while m < d {
         // Root of unity for this stage
-        // omega = 2^(N/m) for forward FFT
-        // omega^-1 = 2^(2N - N/m) for inverse FFT
+        // omega = 2^(n/m) for forward FFT
+        // omega^-1 = 2^(2n - n/m) for inverse FFT
         let omega_shift = if INVERSE { 2 * n - n / m } else { n / m };
 
         for d in (0..d).step_by(2 * m) {
@@ -401,7 +401,7 @@ fn fft_mod<const INVERSE: bool>(
                 add_shift_mod(&mut array[d + j + m].digits, &t.digits, w_shift + n, n);
 
                 w_shift = (w_shift + omega_shift) % (2 * n);
-                // Note: wraps at 2N because 2^N ≡ -1, so 2^(2N) ≡ 1
+                // Note: wraps at 2n because 2^n ≡ -1, so 2^(2n) ≡ 1
             }
         }
 
@@ -409,7 +409,7 @@ fn fft_mod<const INVERSE: bool>(
     }
 
     if INVERSE {
-        // Scale by 1/D
+        // Scale by 1/d
         let inv_d = inv_mod_2n_1(d, n);
 
         for x in array.iter_mut() {
