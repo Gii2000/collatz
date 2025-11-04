@@ -65,7 +65,7 @@ impl Int {
             .map(|chunk| Int::new(Vec::from(chunk)))
             .collect()
     }
-    
+
     pub fn split(mut self, n: usize) -> (Int, Int) {
         debug_assert!(n.is_multiple_of(64));
 
@@ -113,48 +113,36 @@ impl core::ops::Mul<&Int> for &Int {
     type Output = Int;
 
     fn mul(self, rhs: &Int) -> Self::Output {
-        if self.digits.len().min(rhs.digits.len()) < 16 * 1024 {
+        if self.digits.len().min(rhs.digits.len()) < 32 * 1024 {
             Int::from(self.as_biguint() * rhs.as_biguint())
         } else {
             let ans = mul(&self, rhs);
-
-            // assert!(ans.as_biguint() == &(self.as_biguint() * rhs.as_biguint()));
 
             ans
         }
     }
 }
 
-/// Calculates a + (b << c) mod 2^n + 1
-fn add_shift_mod(a: &[u64], b: &[u64], c: usize, n: usize) -> Int {
+/// Calculates a += (b << c) mod 2^n + 1
+fn add_shift_mod(digits: &mut Vec<u64>, b: &[u64], c: usize, n: usize) {
     debug_assert!(n.is_multiple_of(64));
 
     let m = n / 64;
-    let len = a.len().max(b.len() + c / 64) + 1;
 
-    let mut digits = vec![0u64; m + 1];
+    digits.resize(m + 1, 0);
 
-    let mut i = 0;
+    let mut i = c / 64;
 
     let mut shift = 0;
-    let mut carry0 = false;
     let mut carry = false;
-    let mut final_carry = 0;
+    let mut final_carry = 0i64;
 
-    while i < len || i % m != 0 {
-        let mut y = 0;
+    while i < b.len() + c.div_ceil(64) || i % m != 0 {
+        let x = *b.get(i - c / 64).unwrap_or(&0) << (c % 64) | shift;
 
-        if i >= c / 64 {
-            y = *b.get(i - c / 64).unwrap_or(&0) << (c % 64) | shift;
-
-            if !c.is_multiple_of(64) {
-                shift = *b.get(i - c / 64).unwrap_or(&0) >> (64 - (c % 64));
-            }
+        if !c.is_multiple_of(64) {
+            shift = *b.get(i - c / 64).unwrap_or(&0) >> (64 - (c % 64));
         }
-
-        let x;
-
-        (x, carry0) = a.get(i).unwrap_or(&0).carrying_add(y, carry0);
 
         if i % (2 * m) < m {
             (digits[i % m], carry) = digits[i % m].carrying_add(x, carry);
@@ -180,8 +168,72 @@ fn add_shift_mod(a: &[u64], b: &[u64], c: usize, n: usize) -> Int {
         i += 1;
     }
 
-    if final_carry < 0 {
+    adjust_mod(digits, final_carry, n);
+}
+
+/// Calculates a += b mod 2^n + 1
+fn add_mod(digits: &mut Vec<u64>, b: &[u64], n: usize) {
+    debug_assert!(n.is_multiple_of(64));
+
+    let m = n / 64;
+
+    digits.resize(m + 1, 0);
+
+    let mut i = 0;
+
+    let mut carry = false;
+    let mut final_carry = 0i64;
+
+    while i < b.len() {
+        for j in 0..m {
+            let x = *b.get(i + j).unwrap_or(&0);
+
+            unsafe {
+                (*digits.get_unchecked_mut(j), carry) =
+                    digits.get_unchecked(j).carrying_add(x, carry);
+            }
+
+            if i + j >= b.len() && !carry {
+                break;
+            }
+        }
+
+        final_carry += carry as i64;
+        carry = true;
+
+        i += m;
+
+        if i >= b.len() {
+            break;
+        }
+
+        for j in 0..m {
+            let x = *b.get(i + j).unwrap_or(&0);
+
+            unsafe {
+                (*digits.get_unchecked_mut(j), carry) =
+                    digits.get_unchecked(j).carrying_add(!x, carry);
+            }
+
+            if i + j >= b.len() && carry {
+                break;
+            }
+        }
+
+        final_carry -= !carry as i64;
         carry = false;
+
+        i += m;
+    }
+
+    adjust_mod(digits, final_carry, n);
+}
+
+fn adjust_mod(digits: &mut Vec<u64>, final_carry: i64, n: usize) {
+    let m = n / 64;
+
+    if final_carry < 0 {
+        let mut carry = false;
 
         for i in 0..m {
             (digits[i % m], carry) =
@@ -197,7 +249,7 @@ fn add_shift_mod(a: &[u64], b: &[u64], c: usize, n: usize) -> Int {
         }
     } else if final_carry > 0 {
         if !digits.iter().all(|d| *d == 0) || final_carry != 1 {
-            carry = true;
+            let mut carry = true;
 
             for i in 0..m {
                 (digits[i % m], carry) =
@@ -213,13 +265,15 @@ fn add_shift_mod(a: &[u64], b: &[u64], c: usize, n: usize) -> Int {
             }
         }
     }
-
-    Int::new(digits)
 }
 
 // Calculate a * b mod 2^n + 1
 fn mul_mod_2n_1(a: &Int, b: &Int, n: usize) -> Int {
-    add_shift_mod(&(a * b).digits, &[], 0, n)
+    let mut digits = Vec::new();
+
+    add_mod(&mut digits, &(a * b).digits, n);
+
+    Int::new(digits)
 }
 
 fn mul(a: &Int, b: &Int) -> Int {
@@ -238,7 +292,7 @@ fn mul(a: &Int, b: &Int) -> Int {
     let M = n_bits.div_ceil(D).div_ceil(64) * 64; // How many bits each coefficient has
 
     #[allow(non_snake_case)]
-    let mut N = 2 * (M + D.ilog2() as usize) + 1; // How many bits each coefficient has
+    let mut N = 2 * M + D.ilog2() as usize; // How many bits each coefficient has
 
     if !N.is_power_of_two() {
         N = N.next_power_of_two();
@@ -282,24 +336,26 @@ fn fft_mod<const INVERSE: bool>(
     bit_reverse_permute(array);
 
     // Cooley-Tukey butterfly operations
-    let mut m = 2;
-    while m <= d {
+    let mut m = 1;
+    while m < d {
         // Root of unity for this stage
-        // omega = 2^(2N/m) for forward FFT
-        // omega^-1 = 2^(2N - 2N/m) for inverse FFT
-        let omega_shift = 2 * if INVERSE { n - n / m } else { n / m };
+        // omega = 2^(N/m) for forward FFT
+        // omega^-1 = 2^(2N - N/m) for inverse FFT
+        let omega_shift = if INVERSE { 2 * n - n / m } else { n / m };
 
-        for d in (0..d).step_by(m) {
+        for d in (0..d).step_by(2 * m) {
             let mut w_shift = 0; // Set w = 1 = 2^0
 
-            for j in 0..m / 2 {
-                let u = std::mem::take(&mut array[d + j]);
-                let t = std::mem::take(&mut array[d + j + m / 2]);
+            for j in 0..m {
+                let u = array[d + j].clone();
+                let t = std::mem::take(&mut array[d + j + m]);
 
-                array[d + j] = add_shift_mod(&u.digits, &t.digits, w_shift, n);
-                array[d + j + m / 2] = add_shift_mod(&u.digits, &t.digits, w_shift + n, n);
+                add_shift_mod(&mut array[d + j].digits, &t.digits, w_shift, n);
 
-                w_shift = (w_shift + omega_shift) % (2 * n);
+                array[d + j + m] = u;
+                add_shift_mod(&mut array[d + j + m].digits, &t.digits, w_shift + n, n);
+
+                w_shift = (w_shift + omega_shift) & (2 * n - 1);
                 // Note: wraps at 2N because 2^N ≡ -1, so 2^(2N) ≡ 1
             }
         }
