@@ -12,19 +12,17 @@ fn N(n: u64) -> BigUint {
 }
 
 fn main() {
-    // return math::test();
-
-    if true {
+    if false {
         test();
 
         return;
     }
 
-    let label = "2^100_000_000 - 1";
+    let label = "2^2^32-1 - 1";
 
     let factor_of_2 = 0;
 
-    let n = N(2).pow(100_000_000) - N(1);
+    let n = N(2).pow(2u32.pow(16)).pow(2u32.pow(16)) - N(1);
 
     println!("Solving: {label}");
 

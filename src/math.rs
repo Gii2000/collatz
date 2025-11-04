@@ -113,12 +113,10 @@ impl core::ops::Mul<&Int> for &Int {
     type Output = Int;
 
     fn mul(self, rhs: &Int) -> Self::Output {
-        if self.digits.len().min(rhs.digits.len()) < 32 * 1024 {
+        if self.digits.len().min(rhs.digits.len()) < 16 * 1024 {
             Int::from(self.as_biguint() * rhs.as_biguint())
         } else {
-            let ans = mul(&self, rhs);
-
-            ans
+            mul(&self, rhs)
         }
     }
 }
@@ -177,6 +175,10 @@ fn add_shift_mod(a: &mut Vec<u64>, b: &[u64], mut c: usize, n: usize) {
         carry = false;
 
         for j in 0..m {
+            if i + j > b.len() && !carry {
+                break;
+            }
+
             let x = *b.get(i + j).unwrap_or(&0) << (c % 64) | shift;
 
             if !c.is_multiple_of(64) {
@@ -197,6 +199,10 @@ fn add_shift_mod(a: &mut Vec<u64>, b: &[u64], mut c: usize, n: usize) {
         carry = true;
 
         for j in 0..m {
+            if i + j > b.len() && carry {
+                break;
+            }
+
             let x = *b.get(i + j).unwrap_or(&0) << (c % 64) | shift;
 
             if !c.is_multiple_of(64) {
@@ -229,14 +235,14 @@ fn add_mod(a: &mut Vec<u64>, b: &[u64], n: usize) {
         let mut carry = false;
 
         for j in 0..m {
+            if i + j >= b.len() && !carry {
+                break;
+            }
+
             let x = *b.get(i + j).unwrap_or(&0);
 
             unsafe {
                 (*a.get_unchecked_mut(j), carry) = a.get_unchecked(j).carrying_add(x, carry);
-            }
-
-            if i + j >= b.len() && !carry {
-                break;
             }
         }
 
@@ -251,14 +257,14 @@ fn add_mod(a: &mut Vec<u64>, b: &[u64], n: usize) {
         carry = true;
 
         for j in 0..m {
+            if i + j >= b.len() && carry {
+                break;
+            }
+
             let x = *b.get(i + j).unwrap_or(&0);
 
             unsafe {
                 (*a.get_unchecked_mut(j), carry) = a.get_unchecked(j).carrying_add(!x, carry);
-            }
-
-            if i + j >= b.len() && carry {
-                break;
             }
         }
 
