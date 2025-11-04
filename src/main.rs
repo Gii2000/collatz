@@ -54,48 +54,6 @@ fn main() {
     );
 }
 
-fn f() {
-    let mut n: i128 = 3521;
-
-    loop {
-        for i in 0..128 {
-            if i % 2 == 0 {
-                print!(" ");
-            }
-            print!("{}", (n >> (127 - i)) & 1);
-        }
-
-        println!(
-            " {} {}",
-            n.count_ones(),
-            128 - n.leading_zeros() - n.trailing_zeros()
-        );
-
-        if n.count_ones() == 1 {
-            break;
-        }
-
-        n = (n * 3 + (1 << n.trailing_zeros())) >> 1;
-    }
-}
-
-fn g() {
-    for a in 0..4 {
-        for b in 0..4 {
-            for c in 0..4 {
-                let r = ((a << 2) + b) * 3 + c;
-
-                println!(
-                    "{a:02b} {b:02b} <- {c:02b} : {:02b} <- {:02b} {:02b}",
-                    r >> 4,
-                    r >> 2 & 0x3,
-                    r & 0x3
-                );
-            }
-        }
-    }
-}
-
 fn deque(n: BigUint) -> VecDeque<u128> {
     n.iter_u64_digits()
         .collect::<Vec<_>>()

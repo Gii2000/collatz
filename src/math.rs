@@ -271,35 +271,35 @@ fn mul(a: &Int, b: &Int) -> Int {
     Int::from_chunks(&c, M)
 }
 
-// FFT mod 2^N + 1
+// FFT mod 2^n + 1
 fn fft_mod<const INVERSE: bool>(
     array: &mut [Int], // Length must be power of 2
-    N: usize,
+    n: usize,
 ) {
-    let D = array.len();
-    debug_assert!(D.is_power_of_two());
+    let d = array.len();
+    debug_assert!(d.is_power_of_two());
 
     bit_reverse_permute(array);
 
     // Cooley-Tukey butterfly operations
     let mut m = 2;
-    while m <= D {
+    while m <= d {
         // Root of unity for this stage
         // omega = 2^(2N/m) for forward FFT
         // omega^-1 = 2^(2N - 2N/m) for inverse FFT
-        let omega_shift = 2 * if INVERSE { N - N / m } else { N / m };
+        let omega_shift = 2 * if INVERSE { n - n / m } else { n / m };
 
-        for d in (0..D).step_by(m) {
+        for d in (0..d).step_by(m) {
             let mut w_shift = 0; // Set w = 1 = 2^0
 
             for j in 0..m / 2 {
                 let u = std::mem::take(&mut array[d + j]);
                 let t = std::mem::take(&mut array[d + j + m / 2]);
 
-                array[d + j] = add_shift_mod(&u.digits, &t.digits, w_shift, N);
-                array[d + j + m / 2] = add_shift_mod(&u.digits, &t.digits, w_shift + N, N);
+                array[d + j] = add_shift_mod(&u.digits, &t.digits, w_shift, n);
+                array[d + j + m / 2] = add_shift_mod(&u.digits, &t.digits, w_shift + n, n);
 
-                w_shift = (w_shift + omega_shift) % (2 * N);
+                w_shift = (w_shift + omega_shift) % (2 * n);
                 // Note: wraps at 2N because 2^N ≡ -1, so 2^(2N) ≡ 1
             }
         }
@@ -309,10 +309,10 @@ fn fft_mod<const INVERSE: bool>(
 
     if INVERSE {
         // Scale by 1/D
-        let inv_d = inv_mod_2n_1(D, N);
+        let inv_d = inv_mod_2n_1(d, n);
 
         for x in array.iter_mut() {
-            *x = mul_mod_2n_1(x, &inv_d, N);
+            *x = mul_mod_2n_1(x, &inv_d, n);
         }
     }
 }
