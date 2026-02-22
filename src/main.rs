@@ -1,14 +1,13 @@
 #![feature(bigint_helper_methods)]
 
-mod math;
-
-use core::u64;
-use num::BigUint;
+use rug::Integer;
+use rug::integer::Order;
+use rug::ops::Pow;
 use std::collections::VecDeque;
 
 #[allow(non_snake_case)]
-fn N(n: u64) -> BigUint {
-    BigUint::from(n)
+fn N(n: u64) -> Integer {
+    Integer::from(n)
 }
 
 fn main() {
@@ -18,11 +17,11 @@ fn main() {
         return;
     }
 
-    let label = "(2^2^32 - 1) * 4^10^12";
+    let label = "2^2^34 - 1";
 
-    let factors_of_2 = 2 * 10u64.pow(12);
+    let factors_of_2 = 0;
 
-    let n = N(2).pow(1 << 16).pow(1 << 16) - N(1);
+    let n = N(2).pow(1 << 30).pow(1 << 4) - N(1);
 
     println!("Solving: {label}");
 
@@ -52,18 +51,14 @@ fn main() {
     );
 }
 
-fn deque(n: BigUint) -> VecDeque<u128> {
-    n.iter_u64_digits()
-        .collect::<Vec<_>>()
-        .chunks(2)
-        .map(|digits| digits[0] as u128 | ((*digits.get(1).unwrap_or(&0) as u128) << 64))
-        .collect()
+fn deque(n: Integer) -> VecDeque<u128> {
+    n.to_digits::<u128>(Order::LsfLe).into_iter().collect()
 }
 
-fn collatz(n: BigUint) -> (u64, u64) {
+fn collatz(n: Integer) -> (u64, u64) {
     let (mut even, mut odd, _, mut carry, mut leftover) = collatz_rec(deque(n));
 
-    while carry > BigUint::ZERO {
+    while carry > 0 {
         let mut carry_digits = deque(carry);
 
         carry_digits.push_front(leftover);
@@ -80,7 +75,7 @@ fn collatz(n: BigUint) -> (u64, u64) {
     (even + leftover.trailing_zeros() as u64, odd)
 }
 
-fn collatz_rec(mut digits: VecDeque<u128>) -> (u64, u64, BigUint, BigUint, u128) {
+fn collatz_rec(mut digits: VecDeque<u128>) -> (u64, u64, Integer, Integer, u128) {
     if digits.len() <= 4 {
         return collatz_chunk::<false>(digits);
     }
@@ -93,10 +88,7 @@ fn collatz_rec(mut digits: VecDeque<u128>) -> (u64, u64, BigUint, BigUint, u128)
 
     let (even, odd, multiply, carry, leftover) = collatz_rec(digits);
 
-    let big = math::multiply(
-        &BigUint::from_slice(unsafe { big_digits.align_to().1 }),
-        &multiply,
-    ) + carry;
+    let big = Integer::from_digits(&big_digits, Order::LsfLe) * &multiply + carry;
 
     let mut big_digits = deque(big);
 
@@ -116,16 +108,13 @@ fn collatz_rec(mut digits: VecDeque<u128>) -> (u64, u64, BigUint, BigUint, u128)
     (
         even + big_even,
         odd + big_odd,
-        math::multiply(&multiply, &big_multiply),
-        math::multiply(
-            &BigUint::from_slice(unsafe { carry_digits.align_to().1 }),
-            &big_multiply,
-        ) + carry,
+        multiply * &big_multiply,
+        Integer::from_digits(&carry_digits, Order::LsfLe) * big_multiply + carry,
         leftover,
     )
 }
 
-fn collatz_chunk<const FINAL: bool>(mut n: VecDeque<u128>) -> (u64, u64, BigUint, BigUint, u128) {
+fn collatz_chunk<const FINAL: bool>(mut n: VecDeque<u128>) -> (u64, u64, Integer, Integer, u128) {
     let mut even_iterations = 0;
     let mut odd_iterations = 0;
 
